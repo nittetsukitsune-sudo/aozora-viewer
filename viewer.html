@@ -140,7 +140,7 @@
     .aozora-ellipsis {
       display: inline-block;
       position: relative;
-      top: -0.18em;
+      top: -0.21em;
     }
     .bottom-info {
       font-size: 0.9em;
@@ -428,16 +428,7 @@
           continue;
         }
 
-        // 空白行は意図的な区切りとして保持（連続する場合は最大2つまでに抑制）
-        if (trimmedControl === "") {
-          if (!prevWasBlank) {
-            outputHtml.push('<div class="aozora-blank-line"></div>');
-            prevWasBlank = true;
-          }
-          continue;
-        }
-        prevWasBlank = false;
-
+        // 行頭のインライン字下げ（例：［＃１字下げ］）や［＃地付き］をチェック
         let lineIndent = blockIndent;
         let isChitsuki = false;
         let chitsukiOffset = 0;
