@@ -83,11 +83,33 @@
       vertical-align: super;
       line-height: 0;
     }
+    .aozora-sup-note {
+      font-size: 0.72em;
+      vertical-align: super;
+      line-height: 0;
+      color: #555;
+      margin-left: 0.05em;
+    }
+    .aozora-mama {
+      font-size: 0.78em;
+      color: #666;
+      margin-left: 0.15em;
+    }
     .aozora-gyoumigi {
       font-size: 0.75em;
       vertical-align: super;
       color: #444;
       margin: 0 0.1em;
+    }
+    .aozora-warichu {
+      display: inline-block;
+      vertical-align: middle;
+      font-size: 0.72em;
+      line-height: 1.15;
+      border-left: 1px solid #aaa;
+      border-right: 1px solid #aaa;
+      padding: 0 0.25em;
+      margin: 0 0.15em;
     }
     .aozora-italic {
       font-style: italic;
@@ -103,6 +125,9 @@
       margin: 1.2rem 0;
       border-radius: 3px;
     }
+    .aozora-blank-line {
+      height: 1.2em;
+    }
     p.aozora-p {
       margin: 0.45em 0;
       white-space: pre-wrap;
@@ -111,10 +136,24 @@
       font-size: 0.85em;
       color: #666;
     }
+    /* 三点リーダ（…）を中央寄りに見せる微調整 */
+    .aozora-ellipsis {
+      display: inline-block;
+      position: relative;
+      top: -0.18em;
+    }
     .bottom-info {
       font-size: 0.9em;
       color: #444;
       line-height: 1.75;
+    }
+    .bottom-info a {
+      color: #1a4b8c;
+      text-decoration: underline;
+      word-break: break-all;
+    }
+    .bottom-info a:hover {
+      color: #0f2f5c;
     }
     .error {
       color: #b00020;
@@ -145,6 +184,13 @@
       );
     }
 
+    function linkifyUrls(escapedHtml) {
+      return escapedHtml.replace(
+        /(https?:\/\/[^\s<）)」」》]+)/g,
+        '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+      );
+    }
+
     function convertAozoraText(rawText) {
       let text = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 
@@ -170,7 +216,7 @@
       let bottomStartIndex = -1;
       for (let i = lines.length - 1; i >= 0; i--) {
         const t = lines[i].replace(/^[\s\u3000]+/, "");
-        if (t.startsWith("底本情報") || t.startsWith("底本情報")) {
+        if (t.startsWith("底本情報") || t.startsWith("底本：")) {
           bottomStartIndex = i;
         } else if (bottomStartIndex !== -1 && t === "") {
           break;
@@ -193,7 +239,6 @@
       const restoreTokens = (str) =>
         str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => tokens[Number(i)] ?? "");
 
-      // インライン変換（同一行・同一段落内に複数あってもすべて変換）
       const parseInline = (rawLine) => {
         let s = rawLine;
 
@@ -202,6 +247,9 @@
         s = s.replace(/［＃縦中横］/g, "");
         s = s.replace(/［＃縦中横終わり］/g, "");
 
+        // 分数注記は横書きではそのまま残す（注記タグのみ除去）
+        s = s.replace(/［＃「[^」]+」は分数］/g, "");
+
         // ルビ変換（縦線付き → 漢字直後）
         s = s.replace(/｜([^｜\n《》]+)《([^《》\n]+)》/g, (_, base, ruby) =>
           keepToken(`<ruby>${escapeHtml(base)}<rt>${escapeHtml(ruby)}</rt></ruby>`)
@@ -209,6 +257,12 @@
         s = s.replace(/([一-龠々ヶ]+)《([^《》\n]+)》/g, (_, kanji, ruby) =>
           keepToken(`<ruby>${escapeHtml(kanji)}<rt>${escapeHtml(ruby)}</rt></ruby>`)
         );
+
+        // 割り注［＃割り注］...［＃割り注終わり］（中の［＃改行］を <br> に変換）
+        s = s.replace(/［＃割り注］([\s\S]*?)［＃割り注終わり］/g, (_, inner) => {
+          const normalizedInner = inner.replace(/［＃改行］/g, "<br>");
+          return keepToken(`<span class="aozora-warichu">${parseInline(normalizedInner)}</span>`);
+        });
 
         // 範囲指定のインライン注記
         s = s.replace(/［＃行右小書き］([\s\S]*?)［＃行右小書き終わり］/g, (_, inner) =>
@@ -230,7 +284,6 @@
           keepToken(`<span class="aozora-large">${parseInline(inner)}</span>`)
         );
 
-        // 直前語句指定の注記（同一行内の複数出現に対応するため、［＃...］の直前語句を個別に置換）
         const replaceEachTarget = (str, suffixPattern, wrapperFn) => {
           const regex = new RegExp(`([^」\\n]+?)${suffixPattern}`, "g");
           return str.replace(regex, (full, candidate, target) => {
@@ -242,7 +295,7 @@
           });
         };
 
-        // 大見出し（後ろに文字が続く場合は改行しないインライン見出しにする）
+        // 大見出し
         s = s.replace(/^(.*?)［＃「([^」]+)」は大見出し］(.*)$/, (_, before, target, after) => {
           let replacedBefore = before;
           if (before.endsWith(target)) {
@@ -269,6 +322,14 @@
         s = replaceEachTarget(s, "［＃「([^」]+)」は[１1]段階大きな文字］", (t) => `<span class="aozora-large">${t}</span>`);
         s = replaceEachTarget(s, "［＃「([^」]+)」は行右小書き］", (t) => `<span class="aozora-gyoumigi">${t}</span>`);
 
+        // 右肩注記・ママ注記
+        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (_, target, mark) =>
+          keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`)
+        );
+        s = s.replace(/［＃「([^」]+)」に「([^」]+)」の注記］/g, (_, target, noteLabel) =>
+          keepToken(`<span class="aozora-mama">［${escapeHtml(noteLabel)}］</span>`)
+        );
+
         // 傍点・丸傍点
         s = replaceEachTarget(s, "［＃「([^」]+)」に丸傍点］", (t) => `<span class="aozora-maru-bouten">${t}</span>`);
         s = replaceEachTarget(s, "［＃「([^」]+)」に傍点］", (t) => `<span class="aozora-bouten">${t}</span>`);
@@ -279,6 +340,11 @@
           keepToken(`<span class="aozora-bouten">${escapeHtml(boutenText)}</span>`)
         );
 
+        // 三点リーダ（…）を中央寄りに調整
+        s = s.replace(/…+/g, (ellipsis) =>
+          keepToken(`<span class="aozora-ellipsis">${escapeHtml(ellipsis)}</span>`)
+        );
+
         // その他の［＃...］注記
         s = s.replace(/［＃([^］]+)］/g, (_, noteContent) =>
           keepToken(`<span class="aozora-note">［＃${escapeHtml(noteContent)}］</span>`)
@@ -287,15 +353,15 @@
         return restoreTokens(escapeHtml(s));
       };
 
-      // 3. 行単位でブロック構造（字下げ・折り返し字下げ・地付き・罫囲み・小さな文字）を解析
+      // 3. 行単位でブロック構造を解析（意図的な空白行も保持）
       const bodyLines = text.split("\n");
       const outputHtml = [];
       let blockIndent = 0;
-      let foldIndent = null; // 折り返し字下げの文字数
-      let isFirstLineInIndentBlock = false;
+      let foldIndent = null;
       let blockSmall = false;
       let inKeigakomi = false;
       let keigakomiLines = [];
+      let prevWasBlank = false;
 
       for (let i = 0; i < bodyLines.length; i++) {
         let line = bodyLines[i].replace(/[\r\n]/g, "");
@@ -305,6 +371,7 @@
         if (trimmedControl === "［＃ここから罫囲み］") {
           inKeigakomi = true;
           keigakomiLines = [];
+          prevWasBlank = false;
           continue;
         }
         if (trimmedControl === "［＃ここで罫囲み終わり］") {
@@ -314,6 +381,7 @@
             .join("\n");
           outputHtml.push(`<div class="aozora-keigakomi">${innerHtml}</div>`);
           keigakomiLines = [];
+          prevWasBlank = false;
           continue;
         }
         if (inKeigakomi) {
@@ -323,14 +391,14 @@
           continue;
         }
 
-        // 字下げ開始（通常字下げ／折り返し字下げ併用）
+        // 字下げ開始・終了
         const foldIndentMatch = trimmedControl.match(
           /^［＃ここから([０-９0-9]+)字下げ、折り返して([０-９0-9]+)字下げ］$/
         );
         if (foldIndentMatch) {
           blockIndent = parseInt(toHalfWidthDigits(foldIndentMatch[1]), 10) || 0;
           foldIndent = parseInt(toHalfWidthDigits(foldIndentMatch[2]), 10) || 0;
-          isFirstLineInIndentBlock = true;
+          prevWasBlank = false;
           continue;
         }
 
@@ -338,32 +406,38 @@
         if (indentStartMatch) {
           blockIndent = parseInt(toHalfWidthDigits(indentStartMatch[1]), 10) || 0;
           foldIndent = null;
-          isFirstLineInIndentBlock = true;
+          prevWasBlank = false;
           continue;
         }
 
         if (trimmedControl === "［＃ここで字下げ終わり］") {
           blockIndent = 0;
           foldIndent = null;
-          isFirstLineInIndentBlock = false;
+          prevWasBlank = false;
           continue;
         }
 
         if (/^［＃ここから[１1]段階小さな文字］$/.test(trimmedControl)) {
           blockSmall = true;
+          prevWasBlank = false;
           continue;
         }
         if (trimmedControl === "［＃ここで小さな文字終わり］") {
           blockSmall = false;
+          prevWasBlank = false;
           continue;
         }
 
-        // 空行はスキップ
+        // 空白行は意図的な区切りとして保持（連続する場合は最大2つまでに抑制）
         if (trimmedControl === "") {
+          if (!prevWasBlank) {
+            outputHtml.push('<div class="aozora-blank-line"></div>');
+            prevWasBlank = true;
+          }
           continue;
         }
+        prevWasBlank = false;
 
-        // 行頭のインライン字下げ・地から○字上げ・地付き
         let lineIndent = blockIndent;
         let isChitsuki = false;
         let chitsukiOffset = 0;
@@ -387,7 +461,6 @@
 
         const renderedLine = parseInline(line);
 
-        // ブロック見出し（<h3>など）が単独で生成された場合
         if (/^<h[2-4]\b[^>]*>[\s\S]*<\/h[2-4]>$/.test(renderedLine)) {
           const styleAttr = lineIndent > 0 ? ` style="padding-left: ${lineIndent}em;"` : "";
           outputHtml.push(renderedLine.replace(/^<(h[2-4])/, `<$1${styleAttr}`));
@@ -404,11 +477,9 @@
             styles.push(`margin-right: ${chitsukiOffset}em;`);
           }
         } else if (foldIndent !== null && blockIndent > 0) {
-          // 折り返し字下げ：全体の左余白を折り返し字数にし、1行目だけ差分で左へ戻す
           const diff = blockIndent - foldIndent;
           styles.push(`padding-left: ${foldIndent}em;`);
           styles.push(`text-indent: ${diff}em;`);
-          isFirstLineInIndentBlock = false;
         } else if (lineIndent > 0) {
           styles.push(`padding-left: ${lineIndent}em;`);
         }
@@ -417,10 +488,11 @@
         outputHtml.push(`<p class="${classes.join(" ")}"${styleAttr}>${renderedLine}</p>`);
       }
 
+      // 底本情報（URLを別タブリンクに変換）
       const bottomHtml = bottomLines
         .map((l) => l.replace(/[\r\n]/g, ""))
         .filter((l) => l.replace(/^[\s\u3000]+|[\s\u3000]+$/g, "") !== "")
-        .map((l) => `<p class="aozora-p">${parseInline(l)}</p>`)
+        .map((l) => `<p class="aozora-p">${linkifyUrls(parseInline(l))}</p>`)
         .join("\n");
 
       return {
