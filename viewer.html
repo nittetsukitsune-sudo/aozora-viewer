@@ -288,28 +288,12 @@
           return rubyTag;
         });
 
-        // 「右肩に〜の注記」はルビ位置（<ruby>対象<rt>注記</rt></ruby>）に表示
-        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (full, target, mark) => {
-          const matchIndex = s.indexOf(full);
-          if (matchIndex !== -1) {
-            const before = s.slice(0, matchIndex);
-            const after = s.slice(matchIndex + full.length);
-            if (before.endsWith(target)) {
-              const head = before.slice(0, before.length - target.length);
-              const rubyTok = keepToken(
-                `<ruby>${escapeHtml(target)}<rt>${escapeHtml(mark)}</rt></ruby>`,
-                target,
-                mark
-              );
-              return head + rubyTok + after;
-            }
-          }
-          return keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`, target, mark);
-        });
-
-        // その他の「に〜の注記」
+        // 右肩注記・ママ注記
+        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (_, target, mark) =>
+          keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`)
+        );
         s = s.replace(/［＃「([^」]+)」に「([^」]+)」の注記］/g, (_, target, noteLabel) =>
-          keepToken(`<ruby>${escapeHtml(target)}<rt>${escapeHtml(noteLabel)}</rt></ruby>`, target, noteLabel)
+          keepToken(`<span class="aozora-mama">［${escapeHtml(noteLabel)}］</span>`)
         );
 
         // 範囲指定のインライン注記（太字の中にあるルビは <rt> を太字にしない）
