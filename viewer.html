@@ -90,26 +90,9 @@
       color: #555;
       margin-left: 0.05em;
     }
-    .aozora-mama {
-      font-size: 0.78em;
-      color: #666;
-      margin-left: 0.15em;
-    }
-    .aozora-gyoumigi {
-      font-size: 0.75em;
-      vertical-align: super;
-      color: #444;
-      margin: 0 0.1em;
-    }
     .aozora-warichu {
-      display: inline-block;
-      vertical-align: middle;
-      font-size: 0.72em;
-      line-height: 1.15;
-      border-left: 1px solid #aaa;
-      border-right: 1px solid #aaa;
-      padding: 0 0.25em;
-      margin: 0 0.15em;
+      font-size: 0.88em;
+      color: #444;
     }
     .aozora-italic {
       font-style: italic;
@@ -125,12 +108,13 @@
       margin: 1.2rem 0;
       border-radius: 3px;
     }
-    .aozora-blank-line {
-      height: 1.2em;
-    }
     p.aozora-p {
       margin: 0.45em 0;
       white-space: pre-wrap;
+    }
+    p.ao-blank {
+      margin: 0.6em 0;
+      min-height: 1.2em;
     }
     .aozora-note {
       font-size: 0.85em;
@@ -140,7 +124,7 @@
     .aozora-ellipsis {
       display: inline-block;
       position: relative;
-      top: -0.21em;
+      top: -0.26em;
     }
     .bottom-info {
       font-size: 0.9em;
@@ -163,6 +147,8 @@
     }
     ruby rt {
       font-size: 0.55em;
+      font-weight: normal;
+      font-style: normal;
     }
   </style>
 </head>
@@ -230,16 +216,26 @@
 
       text = lines.join("\n");
 
-      const tokens = [];
-      const keepToken = (htmlSnippet) => {
-        const id = `@@AOZORA_TOKEN_${tokens.length}@@`;
-        tokens.push(htmlSnippet);
-        return id;
-      };
-      const restoreTokens = (str) =>
-        str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => tokens[Number(i)] ?? "");
-
       const parseInline = (rawLine) => {
+        const tokens = [];
+        // baseText: 元の対象テキスト（例：「映画音」「判」「やや」）
+        // wrapFn: (innerHtml, rubyHtml) => 最終HTMLを返す関数
+        const keepToken = (htmlSnippet, baseText = "", rubyText = "") => {
+          const id = `@@AOZORA_TOKEN_${tokens.length}@@`;
+          tokens.push({
+            html: htmlSnippet,
+            baseText,
+            rubyText,
+          });
+          return id;
+        };
+
+        const restoreTokens = (str) =>
+          str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => {
+            const item = tokens[Number(i)];
+            return item ? item.html : "";
+          });
+
         let s = rawLine;
 
         // 縦中横の指定・終了タグは横書きでは無視
@@ -250,102 +246,237 @@
         // 分数注記は横書きではそのまま残す（注記タグのみ除去）
         s = s.replace(/［＃「[^」]+」は分数］/g, "");
 
-        // ルビ変換（縦線付き → 漢字直後）
+        // 割注：レイアウト崩れを防ぐため、［＃改行］をスラッシュまたは空白でつないだ小文字注記として自然に流す
+        s = s.replace(/［＃割り注］([\s\S]*?)［＃割り注終わり］/g, (_, inner) => {
+          const plainInner = inner
+            .replace(/［＃改行］/g, "／")
+            .replace(/[\r\n]+/g, " ")
+            .trim();
+          return keepToken(`<span class="aozora-warichu">（${escapeHtml(plainInner)}）</span>`, plainInner);
+        });
+
+        // ルビ変換（縦線付き → 漢字直後）：baseText と rubyText を保持
         s = s.replace(/｜([^｜\n《》]+)《([^《》\n]+)》/g, (_, base, ruby) =>
-          keepToken(`<ruby>${escapeHtml(base)}<rt>${escapeHtml(ruby)}</rt></ruby>`)
+          keepToken(
+            `<ruby>${escapeHtml(base)}<rt>${escapeHtml(ruby)}</rt></ruby>`,
+            base,
+            ruby
+          )
         );
         s = s.replace(/([一-龠々ヶ]+)《([^《》\n]+)》/g, (_, kanji, ruby) =>
-          keepToken(`<ruby>${escapeHtml(kanji)}<rt>${escapeHtml(ruby)}</rt></ruby>`)
+          keepToken(
+            `<ruby>${escapeHtml(kanji)}<rt>${escapeHtml(ruby)}</rt></ruby>`,
+            kanji,
+            ruby
+          )
         );
 
-        // 割り注［＃割り注］...［＃割り注終わり］（中の［＃改行］を <br> に変換）
-        s = s.replace(/［＃割り注］([\s\S]*?)［＃割り注終わり］/g, (_, inner) => {
-          const normalizedInner = inner.replace(/［＃改行］/g, "<br>");
-          return keepToken(`<span class="aozora-warichu">${parseInline(normalizedInner)}</span>`);
+        // 「ママ」注記は「漢字《ママ》」と同じルビ表示にする
+        s = s.replace(/［＃「([^」]+)」に「ママ」の注記］/g, (_, target) => {
+          const rubyTag = keepToken(
+            `<ruby>${escapeHtml(target)}<rt>ママ</rt></ruby>`,
+            target,
+            "ママ"
+          );
+          if (s.includes(target)) {
+            const idx = s.indexOf("［＃「" + target + "」に「ママ」の注記］");
+            const before = s.slice(0, idx);
+            if (before.endsWith(target)) {
+              return before.slice(0, before.length - target.length) + rubyTag + s.slice(idx + (`［＃「${target}」に「ママ」の注記］`).length);
+            }
+          }
+          return rubyTag;
         });
 
-        // 範囲指定のインライン注記
-        s = s.replace(/［＃行右小書き］([\s\S]*?)［＃行右小書き終わり］/g, (_, inner) =>
-          keepToken(`<span class="aozora-gyoumigi">${parseInline(inner)}</span>`)
-        );
-        s = s.replace(/［＃小見出し］([\s\S]*?)［＃小見出し終わり］/g, (_, inner) =>
-          keepToken(`<span class="aozora-h4-inline">${parseInline(inner)}</span>`)
-        );
-        s = s.replace(/［＃太字］([\s\S]*?)［＃太字終わり］/g, (_, inner) =>
-          keepToken(`<strong>${parseInline(inner)}</strong>`)
-        );
-        s = s.replace(/［＃斜体］([\s\S]*?)［＃斜体終わり］/g, (_, inner) =>
-          keepToken(`<span class="aozora-italic">${parseInline(inner)}</span>`)
-        );
-        s = s.replace(/［＃[１1]段階小さな文字］([\s\S]*?)［＃小さな文字終わり］/g, (_, inner) =>
-          keepToken(`<span class="aozora-small">${parseInline(inner)}</span>`)
-        );
-        s = s.replace(/［＃[１1]段階大きな文字］([\s\S]*?)［＃大きな文字終わり］/g, (_, inner) =>
-          keepToken(`<span class="aozora-large">${parseInline(inner)}</span>`)
+        // 「右肩に〜の注記」はルビ位置（<ruby>対象<rt>注記</rt></ruby>）に表示
+        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (full, target, mark) => {
+          const matchIndex = s.indexOf(full);
+          if (matchIndex !== -1) {
+            const before = s.slice(0, matchIndex);
+            const after = s.slice(matchIndex + full.length);
+            if (before.endsWith(target)) {
+              const head = before.slice(0, before.length - target.length);
+              const rubyTok = keepToken(
+                `<ruby>${escapeHtml(target)}<rt>${escapeHtml(mark)}</rt></ruby>`,
+                target,
+                mark
+              );
+              return head + rubyTok + after;
+            }
+          }
+          return keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`, target, mark);
+        });
+
+        // その他の「に〜の注記」
+        s = s.replace(/［＃「([^」]+)」に「([^」]+)」の注記］/g, (_, target, noteLabel) =>
+          keepToken(`<ruby>${escapeHtml(target)}<rt>${escapeHtml(noteLabel)}</rt></ruby>`, target, noteLabel)
         );
 
-        const replaceEachTarget = (str, suffixPattern, wrapperFn) => {
-          const regex = new RegExp(`([^」\\n]+?)${suffixPattern}`, "g");
-          return str.replace(regex, (full, candidate, target) => {
-            if (candidate.endsWith(target)) {
-              const head = candidate.slice(0, candidate.length - target.length);
-              return head + keepToken(wrapperFn(escapeHtml(target)));
+        // 範囲指定のインライン注記（太字の中にあるルビは <rt> を太字にしない）
+        s = s.replace(/［＃太字］([\s\S]*?)［＃太字終わり］/g, (_, inner) => {
+          const renderedInner = parseInline(inner).replace(
+            /<ruby>([\s\S]*?)<rt>([\s\S]*?)<\/rt><\/ruby>/g,
+            (_, b, r) => `<ruby><strong>${b}</strong><rt>${r}</rt></ruby>`
+          );
+          const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+          return keepToken(`<strong>${renderedInner}</strong>`, plainInner);
+        });
+
+        s = s.replace(/［＃斜体］([\s\S]*?)［＃斜体終わり］/g, (_, inner) => {
+          const renderedInner = parseInline(inner);
+          const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+          return keepToken(`<span class="aozora-italic">${renderedInner}</span>`, plainInner);
+        });
+
+        s = s.replace(/［＃[１1]段階小さな文字］([\s\S]*?)［＃小さな文字終わり］/g, (_, inner) => {
+          const renderedInner = parseInline(inner);
+          const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+          return keepToken(`<span class="aozora-small">${renderedInner}</span>`, plainInner);
+        });
+
+        s = s.replace(/［＃[１1]段階大きな文字］([\s\S]*?)［＃大きな文字終わり］/g, (_, inner) => {
+          const renderedInner = parseInline(inner);
+          const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+          return keepToken(`<span class="aozora-large">${renderedInner}</span>`, plainInner);
+        });
+
+        // 直前語句指定の注記を「文字列の後ろから順（右から左へ）」に処理し、同一行内の複数出現やルビ併用に対応
+        const applySuffixNotesRightToLeft = (str) => {
+          const notePatterns = [
+            {
+              regex: /［＃「([^」]+)」は大見出し］/g,
+              makeHtml: (t, after) => {
+                const hasAfter = after.replace(/[\s\u3000]+/g, "") !== "";
+                return hasAfter
+                  ? `<span class="aozora-h2-inline">${t}</span>`
+                  : `<h2 class="aozora-h2">${t}</h2>`;
+              },
+            },
+            {
+              regex: /［＃「([^」]+)」は中見出し］/g,
+              makeHtml: (t) => `<h3 class="aozora-h3">${t}</h3>`,
+            },
+            {
+              regex: /［＃「([^」]+)」は小見出し］/g,
+              makeHtml: (t) => `<span class="aozora-h4-inline">${t}</span>`,
+            },
+            {
+              regex: /［＃「([^」]+)」は太字］/g,
+              makeHtml: (t) => `<strong>${t}</strong>`,
+            },
+            {
+              regex: /\[#「([^」]+)」は太字\]/g,
+              makeHtml: (t) => `<strong>${t}</strong>`,
+            },
+            {
+              regex: /［＃「([^」]+)」は斜体］/g,
+              makeHtml: (t) => `<span class="aozora-italic">${t}</span>`,
+            },
+            {
+              regex: /［＃「([^」]+)」は上付き小文字］/g,
+              makeHtml: (t) => `<sup class="aozora-sup">${t}</sup>`,
+            },
+            {
+              regex: /［＃「([^」]+)」は[１1]段階小さな文字］/g,
+              makeHtml: (t) => `<span class="aozora-small">${t}</span>`,
+            },
+            {
+              regex: /［＃「([^」]+)」は[１1]段階大きな文字］/g,
+              makeHtml: (t) => `<span class="aozora-large">${t}</span>`,
+            },
+            {
+              regex: /［＃「([^」]+)」に丸傍点］/g,
+              makeHtml: (t) => `<span class="aozora-maru-bouten">${t}</span>`,
+            },
+            {
+              regex: /［＃「([^」]+)」に傍点］/g,
+              makeHtml: (t) => `<span class="aozora-bouten">${t}</span>`,
+            },
+            {
+              regex: /\[#「([^」]+)」に傍点\]/g,
+              makeHtml: (t) => `<span class="aozora-bouten">${t}</span>`,
+            },
+          ];
+
+          let current = str;
+          let changed = true;
+
+          while (changed) {
+            changed = false;
+            // 最も後ろにある注記から順に1つずつ処理
+            let bestMatch = null;
+
+            for (const pat of notePatterns) {
+              pat.regex.lastIndex = 0;
+              let m;
+              while ((m = pat.regex.exec(current)) !== null) {
+                if (!bestMatch || m.index > bestMatch.index) {
+                  bestMatch = {
+                    index: m.index,
+                    length: m[0].length,
+                    target: m[1],
+                    after: current.slice(m.index + m[0].length),
+                    makeHtml: pat.makeHtml,
+                  };
+                }
+              }
             }
-            return full;
-          });
+
+            if (!bestMatch) break;
+
+            const before = current.slice(0, bestMatch.index);
+            const after = bestMatch.after;
+            const target = bestMatch.target;
+
+            // 1. 直前がそのまま target で終わっている場合
+            if (before.endsWith(target)) {
+              const head = before.slice(0, before.length - target.length);
+              const wrapped = bestMatch.makeHtml(escapeHtml(target), after);
+              current = head + keepToken(wrapped, target) + after;
+              changed = true;
+              continue;
+            }
+
+            // 2. 直前がルビトークン（例：映画音《キノトーン》）になっており、その baseText が target と一致する場合
+            const rubyTokMatch = before.match(/(@@AOZORA_TOKEN_\d+@@)$/);
+            if (rubyTokMatch) {
+              const tokStr = rubyTokMatch[1];
+              const tokIdx = Number(tokStr.match(/\d+/)[0]);
+              const tokObj = tokens[tokIdx];
+              if (tokObj && tokObj.baseText === target && tokObj.rubyText) {
+                const head = before.slice(0, before.length - tokStr.length);
+                const styledBase = bestMatch.makeHtml(escapeHtml(target), after);
+                const combinedRuby = `<ruby>${styledBase}<rt>${escapeHtml(tokObj.rubyText)}</rt></ruby>`;
+                current = head + keepToken(combinedRuby, target, tokObj.rubyText) + after;
+                changed = true;
+                continue;
+              }
+            }
+
+            // マッチしない場合は注記タグを退避して次へ進む
+            current =
+              before +
+              keepToken(`<span class="aozora-note">${escapeHtml(current.slice(bestMatch.index, bestMatch.index + bestMatch.length))}</span>`) +
+              after;
+            changed = true;
+          }
+
+          return current;
         };
 
-        // 大見出し
-        s = s.replace(/^(.*?)［＃「([^」]+)」は大見出し］(.*)$/, (_, before, target, after) => {
-          let replacedBefore = before;
-          if (before.endsWith(target)) {
-            const head = before.slice(0, before.length - target.length);
-            const hasAfterText = after.replace(/[\s\u3000]+/g, "") !== "";
-            const tag = hasAfterText
-              ? `<span class="aozora-h2-inline">${escapeHtml(target)}</span>`
-              : `<h2 class="aozora-h2">${escapeHtml(target)}</h2>`;
-            replacedBefore = head + keepToken(tag);
-          }
-          return replacedBefore + after;
-        });
-
-        // 中見出し・小見出し
-        s = replaceEachTarget(s, "［＃「([^」]+)」は中見出し］", (t) => `<h3 class="aozora-h3">${t}</h3>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」は小見出し］", (t) => `<span class="aozora-h4-inline">${t}</span>`);
-
-        // 太字・斜体・上付き小文字・文字サイズ
-        s = replaceEachTarget(s, "［＃「([^」]+)」は太字］", (t) => `<strong>${t}</strong>`);
-        s = replaceEachTarget(s, "\\[#「([^」]+)」は太字\\]", (t) => `<strong>${t}</strong>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」は斜体］", (t) => `<span class="aozora-italic">${t}</span>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」は上付き小文字］", (t) => `<sup class="aozora-sup">${t}</sup>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」は[１1]段階小さな文字］", (t) => `<span class="aozora-small">${t}</span>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」は[１1]段階大きな文字］", (t) => `<span class="aozora-large">${t}</span>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」は行右小書き］", (t) => `<span class="aozora-gyoumigi">${t}</span>`);
-
-        // 右肩注記・ママ注記
-        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (_, target, mark) =>
-          keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`)
-        );
-        s = s.replace(/［＃「([^」]+)」に「([^」]+)」の注記］/g, (_, target, noteLabel) =>
-          keepToken(`<span class="aozora-mama">［${escapeHtml(noteLabel)}］</span>`)
-        );
-
-        // 傍点・丸傍点
-        s = replaceEachTarget(s, "［＃「([^」]+)」に丸傍点］", (t) => `<span class="aozora-maru-bouten">${t}</span>`);
-        s = replaceEachTarget(s, "［＃「([^」]+)」に傍点］", (t) => `<span class="aozora-bouten">${t}</span>`);
-        s = replaceEachTarget(s, "\\[#「([^」]+)」に傍点\\]", (t) => `<span class="aozora-bouten">${t}</span>`);
+        s = applySuffixNotesRightToLeft(s);
 
         // 二重山括弧の傍点 《《...》》
         s = s.replace(/《《([^》\n]+)》》/g, (_, boutenText) =>
-          keepToken(`<span class="aozora-bouten">${escapeHtml(boutenText)}</span>`)
+          keepToken(`<span class="aozora-bouten">${escapeHtml(boutenText)}</span>`, boutenText)
         );
 
         // 三点リーダ（…）を中央寄りに調整
         s = s.replace(/…+/g, (ellipsis) =>
-          keepToken(`<span class="aozora-ellipsis">${escapeHtml(ellipsis)}</span>`)
+          keepToken(`<span class="aozora-ellipsis">${escapeHtml(ellipsis)}</span>`, ellipsis)
         );
 
-        // その他の［＃...］注記
+        // 残った［＃...］注記
         s = s.replace(/［＃([^］]+)］/g, (_, noteContent) =>
           keepToken(`<span class="aozora-note">［＃${escapeHtml(noteContent)}］</span>`)
         );
@@ -353,7 +484,7 @@
         return restoreTokens(escapeHtml(s));
       };
 
-      // 3. 行単位でブロック構造を解析（意図的な空白行も保持）
+      // 3. 行単位でブロック構造を解析（空白行はスキップせず保持）
       const bodyLines = text.split("\n");
       const outputHtml = [];
       let blockIndent = 0;
@@ -361,7 +492,6 @@
       let blockSmall = false;
       let inKeigakomi = false;
       let keigakomiLines = [];
-      let prevWasBlank = false;
 
       for (let i = 0; i < bodyLines.length; i++) {
         let line = bodyLines[i].replace(/[\r\n]/g, "");
@@ -371,7 +501,6 @@
         if (trimmedControl === "［＃ここから罫囲み］") {
           inKeigakomi = true;
           keigakomiLines = [];
-          prevWasBlank = false;
           continue;
         }
         if (trimmedControl === "［＃ここで罫囲み終わり］") {
@@ -381,13 +510,10 @@
             .join("\n");
           outputHtml.push(`<div class="aozora-keigakomi">${innerHtml}</div>`);
           keigakomiLines = [];
-          prevWasBlank = false;
           continue;
         }
         if (inKeigakomi) {
-          if (trimmedControl !== "") {
-            keigakomiLines.push(line);
-          }
+          keigakomiLines.push(line);
           continue;
         }
 
@@ -398,7 +524,6 @@
         if (foldIndentMatch) {
           blockIndent = parseInt(toHalfWidthDigits(foldIndentMatch[1]), 10) || 0;
           foldIndent = parseInt(toHalfWidthDigits(foldIndentMatch[2]), 10) || 0;
-          prevWasBlank = false;
           continue;
         }
 
@@ -406,29 +531,30 @@
         if (indentStartMatch) {
           blockIndent = parseInt(toHalfWidthDigits(indentStartMatch[1]), 10) || 0;
           foldIndent = null;
-          prevWasBlank = false;
           continue;
         }
 
         if (trimmedControl === "［＃ここで字下げ終わり］") {
           blockIndent = 0;
           foldIndent = null;
-          prevWasBlank = false;
           continue;
         }
 
         if (/^［＃ここから[１1]段階小さな文字］$/.test(trimmedControl)) {
           blockSmall = true;
-          prevWasBlank = false;
           continue;
         }
         if (trimmedControl === "［＃ここで小さな文字終わり］") {
           blockSmall = false;
-          prevWasBlank = false;
           continue;
         }
 
-        // 行頭のインライン字下げ（例：［＃１字下げ］）や［＃地付き］をチェック
+        // 空白行はスキップせず、コピー時も改行・空行として残る要素を出力
+        if (trimmedControl === "") {
+          outputHtml.push('<p class="aozora-p ao-blank"><br></p>');
+          continue;
+        }
+
         let lineIndent = blockIndent;
         let isChitsuki = false;
         let chitsukiOffset = 0;
