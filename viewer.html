@@ -218,8 +218,6 @@
 
       const parseInline = (rawLine) => {
         const tokens = [];
-        // baseText: 元の対象テキスト（例：「映画音」「判」「やや」）
-        // wrapFn: (innerHtml, rubyHtml) => 最終HTMLを返す関数
         const keepToken = (htmlSnippet, baseText = "", rubyText = "") => {
           const id = `@@AOZORA_TOKEN_${tokens.length}@@`;
           tokens.push({
@@ -271,31 +269,6 @@
           )
         );
 
-        // 「ママ」注記は「漢字《ママ》」と同じルビ表示にする
-        s = s.replace(/［＃「([^」]+)」に「ママ」の注記］/g, (_, target) => {
-          const rubyTag = keepToken(
-            `<ruby>${escapeHtml(target)}<rt>ママ</rt></ruby>`,
-            target,
-            "ママ"
-          );
-          if (s.includes(target)) {
-            const idx = s.indexOf("［＃「" + target + "」に「ママ」の注記］");
-            const before = s.slice(0, idx);
-            if (before.endsWith(target)) {
-              return before.slice(0, before.length - target.length) + rubyTag + s.slice(idx + (`［＃「${target}」に「ママ」の注記］`).length);
-            }
-          }
-          return rubyTag;
-        });
-
-        // 右肩注記・ママ注記
-        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (_, target, mark) =>
-          keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`)
-        );
-        s = s.replace(/［＃「([^」]+)」に「([^」]+)」の注記］/g, (_, target, noteLabel) =>
-          keepToken(`<span class="aozora-mama">［${escapeHtml(noteLabel)}］</span>`)
-        );
-
         // 範囲指定のインライン注記（太字の中にあるルビは <rt> を太字にしない）
         s = s.replace(/［＃太字］([\s\S]*?)［＃太字終わり］/g, (_, inner) => {
           const renderedInner = parseInline(inner).replace(
@@ -324,7 +297,7 @@
           return keepToken(`<span class="aozora-large">${renderedInner}</span>`, plainInner);
         });
 
-        // 直前語句指定の注記を「文字列の後ろから順（右から左へ）」に処理し、同一行内の複数出現やルビ併用に対応
+        // 直前語句指定の注記を後ろから順に処理（リピートを防ぐため対象語句だけをルビ／装飾に置換）
         const applySuffixNotesRightToLeft = (str) => {
           const notePatterns = [
             {
@@ -387,15 +360,30 @@
 
           while (changed) {
             changed = false;
-            // 最も後ろにある注記から順に1つずつ処理
-            let bestMatch = null;
 
+            // 「対象［＃「対象」の右肩に「注記」の注記］」や「対象［＃「対象」に「ママ」の注記］」を右から順に処理
+            const rubyNoteRegex = /([^」\n]+?)［＃「([^」]+)」(?:の右肩)?に「([^」]+)」の注記］/g;
+            let bestRubyNote = null;
+            let rm;
+            while ((rm = rubyNoteRegex.exec(current)) !== null) {
+              if (!bestRubyNote || rm.index > bestRubyNote.index) {
+                bestRubyNote = {
+                  index: rm.index,
+                  length: rm[0].length,
+                  candidate: rm[1],
+                  target: rm[2],
+                  mark: rm[3],
+                };
+              }
+            }
+
+            let bestNormalNote = null;
             for (const pat of notePatterns) {
               pat.regex.lastIndex = 0;
               let m;
               while ((m = pat.regex.exec(current)) !== null) {
-                if (!bestMatch || m.index > bestMatch.index) {
-                  bestMatch = {
+                if (!bestNormalNote || m.index > bestNormalNote.index) {
+                  bestNormalNote = {
                     index: m.index,
                     length: m[0].length,
                     target: m[1],
@@ -406,22 +394,40 @@
               }
             }
 
-            if (!bestMatch) break;
+            // 最も後ろにある注記を選ぶ
+            if (bestRubyNote && (!bestNormalNote || bestRubyNote.index >= bestNormalNote.index)) {
+              const before = current.slice(0, bestRubyNote.index);
+              const after = current.slice(bestRubyNote.index + bestRubyNote.length);
+              const target = bestRubyNote.target;
+              const mark = bestRubyNote.mark;
 
-            const before = current.slice(0, bestMatch.index);
-            const after = bestMatch.after;
-            const target = bestMatch.target;
+              if (before.endsWith(target)) {
+                const head = before.slice(0, before.length - target.length);
+                const rubyHtml = `<ruby>${escapeHtml(target)}<rt>${escapeHtml(mark)}</rt></ruby>`;
+                current = head + keepToken(rubyHtml, target, mark) + after;
+              } else {
+                // 直前に target が見つからない場合は、注記部分だけをルビ／注記に置換（前後の文は一切複製しない）
+                const rubyHtml = `<ruby>${escapeHtml(target)}<rt>${escapeHtml(mark)}</rt></ruby>`;
+                current = before + keepToken(rubyHtml, target, mark) + after;
+              }
+              changed = true;
+              continue;
+            }
 
-            // 1. 直前がそのまま target で終わっている場合
+            if (!bestNormalNote) break;
+
+            const before = current.slice(0, bestNormalNote.index);
+            const after = bestNormalNote.after;
+            const target = bestNormalNote.target;
+
             if (before.endsWith(target)) {
               const head = before.slice(0, before.length - target.length);
-              const wrapped = bestMatch.makeHtml(escapeHtml(target), after);
+              const wrapped = bestNormalNote.makeHtml(escapeHtml(target), after);
               current = head + keepToken(wrapped, target) + after;
               changed = true;
               continue;
             }
 
-            // 2. 直前がルビトークン（例：映画音《キノトーン》）になっており、その baseText が target と一致する場合
             const rubyTokMatch = before.match(/(@@AOZORA_TOKEN_\d+@@)$/);
             if (rubyTokMatch) {
               const tokStr = rubyTokMatch[1];
@@ -429,7 +435,7 @@
               const tokObj = tokens[tokIdx];
               if (tokObj && tokObj.baseText === target && tokObj.rubyText) {
                 const head = before.slice(0, before.length - tokStr.length);
-                const styledBase = bestMatch.makeHtml(escapeHtml(target), after);
+                const styledBase = bestNormalNote.makeHtml(escapeHtml(target), after);
                 const combinedRuby = `<ruby>${styledBase}<rt>${escapeHtml(tokObj.rubyText)}</rt></ruby>`;
                 current = head + keepToken(combinedRuby, target, tokObj.rubyText) + after;
                 changed = true;
@@ -437,10 +443,13 @@
               }
             }
 
-            // マッチしない場合は注記タグを退避して次へ進む
             current =
               before +
-              keepToken(`<span class="aozora-note">${escapeHtml(current.slice(bestMatch.index, bestMatch.index + bestMatch.length))}</span>`) +
+              keepToken(
+                `<span class="aozora-note">${escapeHtml(
+                  current.slice(bestNormalNote.index, bestNormalNote.index + bestNormalNote.length)
+                )}</span>`
+              ) +
               after;
             changed = true;
           }
