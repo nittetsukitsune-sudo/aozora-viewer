@@ -21,19 +21,19 @@
     }
     h1.work-title {
       font-size: 1.8rem;
-      margin-bottom: 0.8rem;
+      margin-bottom: 1.1rem;
       line-height: 1.45;
       font-weight: 700;
     }
     hr.section-divider {
       border: none;
       border-top: 1px solid #bbb;
-      margin: 1.2rem 0 2rem;
+      margin: 1.4rem 0 2.4rem;
     }
     hr.bottom-divider {
       border: none;
       border-top: 1px solid #bbb;
-      margin: 2.6rem 0 1.2rem;
+      margin: 3rem 0 1.6rem;
     }
     .aozora-h2 {
       font-size: 1.45rem;
@@ -50,6 +50,10 @@
       font-size: 1.2rem;
       font-weight: 700;
       margin: 1.4rem 0 0.6rem;
+    }
+    .aozora-h3-inline {
+      font-size: 1.2rem;
+      font-weight: 700;
     }
     .aozora-h4 {
       font-size: 1.05rem;
@@ -89,6 +93,9 @@
     }
     .aozora-italic {
       font-style: italic;
+    }
+    .aozora-quote {
+      letter-spacing: 0.15em;
     }
     .aozora-chitsuki {
       text-align: right;
@@ -189,6 +196,10 @@
 
       if (titleIndex !== -1) {
         lines.splice(titleIndex, 1);
+        // タイトル直後の空白行はコピー時に混入しないよう除去（空きスペースはCSS余白で表現）
+        while (lines[titleIndex] !== undefined && lines[titleIndex].replace(/^[\s\u3000]+|[\s\u3000]+$/g, "") === "") {
+          lines.splice(titleIndex, 1);
+        }
       }
 
       // 2. 末尾の「底本情報」以降を分離
@@ -205,6 +216,10 @@
       let bottomLines = [];
       if (bottomStartIndex !== -1) {
         bottomLines = lines.splice(bottomStartIndex);
+        // 底本情報直前の空白行はコピー時に混入しないよう除去（空きスペースはCSS余白で表現）
+        while (lines.length > 0 && lines[lines.length - 1].replace(/^[\s\u3000]+|[\s\u3000]+$/g, "") === "") {
+          lines.pop();
+        }
       }
 
       text = lines.join("\n");
@@ -237,7 +252,7 @@
         // 分数注記は横書きではそのまま残す（注記タグのみ除去）
         s = s.replace(/［＃「[^」]+」は分数］/g, "");
 
-        // 割注：レイアウト崩れを防ぐため、［＃改行］をスラッシュまたは空白でつないだ小文字注記として自然に流す
+        // 割注：レイアウト崩れを防ぐため、［＃改行］をスラッシュでつないだ小文字注記として自然に流す
         s = s.replace(/［＃割り注］([\s\S]*?)［＃割り注終わり］/g, (_, inner) => {
           const plainInner = inner
             .replace(/［＃改行］/g, "／")
@@ -262,6 +277,44 @@
           )
         );
 
+        // 「ママ」注記およびその他の「に〜の注記」をルビ位置に表示
+        s = s.replace(/［＃「([^」]+)」に「([^」]+)」の注記］/g, (full, target, noteLabel) => {
+          const matchIndex = s.indexOf(full);
+          if (matchIndex !== -1) {
+            const before = s.slice(0, matchIndex);
+            const after = s.slice(matchIndex + full.length);
+            if (before.endsWith(target)) {
+              const head = before.slice(0, before.length - target.length);
+              const rubyTok = keepToken(
+                `<ruby>${escapeHtml(target)}<rt>${escapeHtml(noteLabel)}</rt></ruby>`,
+                target,
+                noteLabel
+              );
+              return head + rubyTok + after;
+            }
+          }
+          return keepToken(`<ruby>${escapeHtml(target)}<rt>${escapeHtml(noteLabel)}</rt></ruby>`, target, noteLabel);
+        });
+
+        // 「右肩に〜の注記」をルビ位置に表示
+        s = s.replace(/［＃「([^」]+)」の右肩に「([^」]+)」の注記］/g, (full, target, mark) => {
+          const matchIndex = s.indexOf(full);
+          if (matchIndex !== -1) {
+            const before = s.slice(0, matchIndex);
+            const after = s.slice(matchIndex + full.length);
+            if (before.endsWith(target)) {
+              const head = before.slice(0, before.length - target.length);
+              const rubyTok = keepToken(
+                `<ruby>${escapeHtml(target)}<rt>${escapeHtml(mark)}</rt></ruby>`,
+                target,
+                mark
+              );
+              return head + rubyTok + after;
+            }
+          }
+          return keepToken(`<ruby>${escapeHtml(target)}<rt>${escapeHtml(mark)}</rt></ruby>`, target, mark);
+        });
+
         // 範囲指定のインライン注記（太字の中にあるルビは <rt> を太字にしない）
         s = s.replace(/［＃太字］([\s\S]*?)［＃太字終わり］/g, (_, inner) => {
           const renderedInner = parseInline(inner).replace(
@@ -270,6 +323,12 @@
           );
           const plainInner = renderedInner.replace(/<[^>]+>/g, "");
           return keepToken(`<strong>${renderedInner}</strong>`, plainInner);
+        });
+
+        s = s.replace(/［＃小見出し］([\s\S]*?)［＃小見出し終わり］/g, (_, inner) => {
+          const renderedInner = parseInline(inner);
+          const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+          return keepToken(`<span class="aozora-h4-inline">${renderedInner}</span>`, plainInner);
         });
 
         s = s.replace(/［＃斜体］([\s\S]*?)［＃斜体終わり］/g, (_, inner) => {
@@ -290,7 +349,7 @@
           return keepToken(`<span class="aozora-large">${renderedInner}</span>`, plainInner);
         });
 
-        // 直前語句指定の注記を「文字列の後ろから順（右から左へ）」に処理し、同一行内の複数出現やルビ併用に対応
+        // 直前語句指定の注記を「文字列の後ろから順（右から左へ）」に処理
         const applySuffixNotesRightToLeft = (str) => {
           const notePatterns = [
             {
@@ -304,11 +363,25 @@
             },
             {
               regex: /［＃「([^」]+)」は中見出し］/g,
-              makeHtml: (t) => `<h3 class="aozora-h3">${t}</h3>`,
+              makeHtml: (t, after) => {
+                const hasAfter = after.replace(/[\s\u3000]+/g, "") !== "";
+                return hasAfter
+                  ? `<span class="aozora-h3-inline">${t}</span>`
+                  : `<h3 class="aozora-h3">${t}</h3>`;
+              },
             },
             {
               regex: /［＃「([^」]+)」は小見出し］/g,
-              makeHtml: (t) => `<span class="aozora-h4-inline">${t}</span>`,
+              makeHtml: (t, after) => {
+                const hasAfter = after.replace(/[\s\u3000]+/g, "") !== "";
+                return hasAfter
+                  ? `<span class="aozora-h4-inline">${t}</span>`
+                  : `<h4 class="aozora-h4">${t}</h4>`;
+              },
+            },
+            {
+              regex: /［＃「([^」]+)」は行右小書き］/g,
+              makeHtml: (t) => `<ruby>${t}<rt>行右小書き</rt></ruby>`,
             },
             {
               regex: /［＃「([^」]+)」は太字］/g,
@@ -411,6 +484,11 @@
         };
 
         s = applySuffixNotesRightToLeft(s);
+
+        // 全角クオーテーション（‘ ’ “ ”）の窮屈さ軽減
+        s = s.replace(/[‘’“”]/g, (q) =>
+          keepToken(`<span class="aozora-quote">${escapeHtml(q)}</span>`, q)
+        );
 
         // 二重山括弧の傍点 《《...》》
         s = s.replace(/《《([^》\n]+)》》/g, (_, boutenText) =>
@@ -551,11 +629,15 @@
         outputHtml.push(`<p class="${classes.join(" ")}"${styleAttr}>${renderedLine}</p>`);
       }
 
-      // 底本情報（URLを別タブリンクに変換）
+      // 底本情報（空白行も保持し、URLを別タブリンクに変換）
       const bottomHtml = bottomLines
         .map((l) => l.replace(/[\r\n]/g, ""))
-        .filter((l) => l.replace(/^[\s\u3000]+|[\s\u3000]+$/g, "") !== "")
-        .map((l) => `<p class="aozora-p">${linkifyUrls(parseInline(l))}</p>`)
+        .map((l) => {
+          if (l.replace(/^[\s\u3000]+|[\s\u3000]+$/g, "") === "") {
+            return '<p class="aozora-p ao-blank"><br></p>';
+          }
+          return `<p class="aozora-p">${linkifyUrls(parseInline(l))}</p>`;
+        })
         .join("\n");
 
       return {
