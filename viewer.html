@@ -263,11 +263,15 @@
           return id;
         };
 
-        const restoreTokens = (str) =>
-          str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => {
-            const item = tokens[Number(i)];
-            return item ? item.html : "";
-          });
+      const restoreTokens = (str, depth = 0) => {
+        // 無限再帰を防止する安全装置
+        if (depth > tokens.length) return str;
+
+        return str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => {
+          const item = tokens[Number(i)];
+          return item ? restoreTokens(item.html, depth + 1) : "";
+        });
+      };
 
         const transformInlineString = (inputStr) => {
           let s = inputStr;
