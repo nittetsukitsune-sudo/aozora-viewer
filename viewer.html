@@ -263,15 +263,15 @@
           return id;
         };
 
-      const restoreTokens = (str, depth = 0) => {
-        // 無限再帰を防止する安全装置
-        if (depth > tokens.length) return str;
+        const restoreTokens = (str, depth = 0) => {
+          // 無限再帰を防止する安全装置
+          if (depth > tokens.length) return str;
 
-        return str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => {
-          const item = tokens[Number(i)];
-          return item ? restoreTokens(item.html, depth + 1) : "";
-        });
-      };
+          return str.replace(/@@AOZORA_TOKEN_(\d+)@@/g, (_, i) => {
+            const item = tokens[Number(i)];
+            return item ? restoreTokens(item.html, depth + 1) : "";
+          });
+        };
 
         const transformInlineString = (inputStr) => {
           let s = inputStr;
@@ -290,7 +290,7 @@
             (_, mark) => keepToken(`<sub class="kaeriten">${escapeHtml(mark)}</sub>`, mark)
           );
 
-          // 割注：丸括弧「（」の直後にある場合は括弧を重複させず、それ以外は「（...）」で表示
+          // 割注：1段階小さな文字で表示し、直後に［＃底本では割り注］を付記
           s = s.replace(/［＃割り注］([\s\S]*?)［＃割り注終わり］/g, (full, inner) => {
             const plainInner = inner
               .replace(/［＃改行］/g, "／")
@@ -298,10 +298,11 @@
               .trim();
             const matchIdx = s.indexOf(full);
             const hasLeadingParen = matchIdx > 0 && s[matchIdx - 1] === "（";
-            const contentHtml = hasLeadingParen
-              ? `<span class="warichu">${escapeHtml(plainInner)}</span>`
-              : `<span class="warichu">（${escapeHtml(plainInner)}）</span>`;
-            return keepToken(contentHtml, plainInner);
+            const smallHtml = hasLeadingParen
+              ? `<span class="aozora-small">${escapeHtml(plainInner)}</span>`
+              : `<span class="aozora-small">（${escapeHtml(plainInner)}）</span>`;
+            const noteTok = keepToken(`<span class="aozora-note">［＃底本では割り注］</span>`);
+            return keepToken(smallHtml, plainInner) + noteTok;
           });
 
           // ルビ変換（縦線付き → 漢字直後）：baseText と rubyText を保持
