@@ -345,6 +345,25 @@
             keepToken(`<sup class="aozora-sup-note">${escapeHtml(mark)}</sup>`, target, mark)
           );
 
+          // 範囲指定の傍点・丸傍点
+          s = s.replace(/［＃傍点］([\s\S]*?)［＃傍点終わり］/g, (_, inner) => {
+            const renderedInner = transformInlineString(inner).replace(
+              /<ruby>([\s\S]*?)<rt>([\s\S]*?)<\/rt><\/ruby>/g,
+              (_, b, r) => `<ruby><span class="aozora-bouten">${b}</span><rt>${r}</rt></ruby>`
+            );
+            const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+            return keepToken(`<span class="aozora-bouten">${renderedInner}</span>`, plainInner);
+          });
+
+          s = s.replace(/［＃丸傍点］([\s\S]*?)［＃丸傍点終わり］/g, (_, inner) => {
+            const renderedInner = transformInlineString(inner).replace(
+              /<ruby>([\s\S]*?)<rt>([\s\S]*?)<\/rt><\/ruby>/g,
+              (_, b, r) => `<ruby><span class="aozora-maru-bouten">${b}</span><rt>${r}</rt></ruby>`
+            );
+            const plainInner = renderedInner.replace(/<[^>]+>/g, "");
+            return keepToken(`<span class="aozora-maru-bouten">${renderedInner}</span>`, plainInner);
+          });
+
           // 範囲指定の「行右小書き」
           s = s.replace(/［＃行右小書き］([\s\S]*?)［＃行右小書き終わり］/g, (_, inner) =>
             keepToken(`<span class="aozora-gyoumigi">${transformInlineString(inner)}</span>`)
