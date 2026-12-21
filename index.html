@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>作品テキスト横断検索</title>
+  <style>
+    body { font-family: sans-serif; max-width: 800px; margin: 24px auto; padding: 0 16px; line-height: 1.6; }
+    .search-box { display: flex; gap: 8px; margin-bottom: 16px; }
+    input[type="text"] { flex: 1; padding: 10px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; }
+    button { padding: 10px 20px; font-size: 16px; background: #2f3437; color: #fff; border: none; border-radius: 6px; cursor: pointer; }
+    button:hover { background: #454b4e; }
+    .status { font-size: 14px; color: #666; margin-bottom: 16px; }
+    .result-item { border: 1px solid #e5e5e5; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; background: #fafafa; }
+    .file-title { font-weight: bold; margin-bottom: 6px; color: #0969da; }
+    .snippet { font-size: 14px; margin: 4px 0; }
+    mark { background: #fff2a8; padding: 0 2px; border-radius: 2px; }
+  </style>
+</head>
+<body>
+  <h2>作品テキスト横断検索</h2>
+  <div class="search-box">
+    <input type="text" id="keyword" placeholder="検索したい単語を入力（例：猫）">
+    <button onclick="runSearch()">検索</button>
+  </div>
+  <div id="status" class="status">※初回検索時にテキストデータを読み込みます。</div>
+  <div id="results"></div>
+
+  <script>
+    const OWNER = 'nittetsukitsune-sudo';
+    const REPO = 'aozora-viewer';
+    const FOLDER = 'texts';
+
+    let fileCache = null;
+
+    async function loadTexts() {
+      if (fileCache) return fileCache;
+      const status = document.getElementById('status');
+      status.textContent = 'ファイル一覧を取得中...';
+
+      const res = await fetch(`https://api.github.com/repos/${OWNER}/${REPO}/contents/${FOLDER}`);
+      if (!res.ok) throw new Error('textsフォルダが取得できませんでした（Public設定かフォルダ名を確認してください）。');
+      const items = await res.json();
+      const files = items.filter(item => item.type === 'file');
+
+      const loaded = [];
+      for (let i = 0; i < files.length; i++) {
+        status.textContent = `テキスト読み込み中... (${i + 1} / ${files.length})`;
+        const textRes = await fetch(files[i].download_url);
+        const text = await textRes.text();
+        loaded.push({ name: files[i].name, url: files[i].html_url, text });
+      }
+      fileCache = loaded;
+      return loaded;
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+    }
+
+    async function runSearch() {
+      const keyword = document.getElementById('keyword').value.trim();
+      const status = document.getElementById('status');
+      const resultsDiv = document.getElementById('results');
+      resultsDiv.innerHTML = '';
+
+      if (!keyword) {
+        status.textContent = '検索したい単語を入力してください。';
+        return;
+      }
+
+      try {
+        const files = await loadTexts();
+        let hitFiles = 0;
+        let totalHits = 0;
+
+        for (const file of files) {
+          const lines = file.text.split(/\r?\n/);
+          const matches = [];
+          lines.forEach((line, idx) => {
+            if (line.includes(keyword)) {
+              matches.push({ lineNum: idx + 1, text: line });
+            }
+          });
+
+          if (matches.length > 0) {
+            hitFiles++;
+            totalHits += matches.length;
+            const item = document.createElement('div');
+            item.className = 'result-item';
+
+            const escapedKey = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(escapedKey, 'g');
+
+            let html = `<div class="file-title"><a href="${file.url}" target="_blank" rel="noopener">${escapeHtml(file.name)}</a>（${matches.length}件ヒット）</div>`;
+            matches.slice(0, 10).forEach(m => {
+              const highlighted = escapeHtml(m.text).replace(regex, `<mark>${escapeHtml(keyword)}</mark>`);
+              html += `<div class="snippet"><strong>${m.lineNum}行目:</strong> ${highlighted}</div>`;
+            });
+            if (matches.length > 10) {
+              html += `<div class="snippet" style="color:#666;">…ほか ${matches.length - 10} 件</div>`;
+            }
+            item.innerHTML = html;
+            resultsDiv.appendChild(item);
+          }
+        }
+
+        status.textContent = `「${keyword}」の検索結果：${hitFiles}ファイル / ${totalHits}件`;
+        if (hitFiles === 0) {
+          resultsDiv.innerHTML = '<p>一致する箇所は見つかりませんでした。</p>';
+        }
+      } catch (e) {
+        status.textContent = 'エラー: ' + e.message;
+      }
+    }
+
+    document.getElementById('keyword').addEventListener('keydown', e => {
+      if (e.key === 'Enter') runSearch();
+    });
+  </script>
+</body>
+</html>
