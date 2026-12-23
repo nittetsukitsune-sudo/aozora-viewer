@@ -597,10 +597,19 @@
       let blockIndent = 0;
       let foldIndent = null;
       let blockSmall = false;
+      let blockChitsuki = false;
+      let blockChitsukiOffset = 0;
       let inKeigakomi = false;
       let keigakomiLines = [];
 
-      const renderSingleLine = (rawLine, currentBlockSmall, currentBlockIndent, currentFoldIndent) => {
+      const renderSingleLine = (
+        rawLine,
+        currentBlockSmall,
+        currentBlockIndent,
+        currentFoldIndent,
+        currentBlockChitsuki = false,
+        currentBlockChitsukiOffset = 0
+      ) => {
         let line = rawLine.replace(/[\r\n]/g, "");
         const trimmedControl = line.replace(/^[\s\u3000]+|[\s\u3000]+$/g, "");
 
@@ -609,8 +618,8 @@
         }
 
         let lineIndent = currentBlockIndent;
-        let isChitsuki = false;
-        let chitsukiOffset = 0;
+        let isChitsuki = currentBlockChitsuki;
+        let chitsukiOffset = currentBlockChitsukiOffset;
 
         line = line.replace(/［＃([０-９0-9]+)字下げ］/g, (_, numStr) => {
           lineIndent += parseInt(toHalfWidthDigits(numStr), 10) || 0;
@@ -626,6 +635,7 @@
 
         if (line.includes("［＃地付き］")) {
           isChitsuki = true;
+          chitsukiOffset = 0;
           line = line.replace(/［＃地付き］/g, "");
         }
 
@@ -642,9 +652,7 @@
 
         const styles = [];
         if (isChitsuki) {
-          if (chitsukiOffset > 0) {
-            styles.push(`margin-right: ${chitsukiOffset}em;`);
-          }
+          styles.push(`margin-right: ${chitsukiOffset}em;`);
         } else if (currentFoldIndent !== null) {
           styles.push(`padding-left: ${currentFoldIndent}em;`);
           styles.push(`text-indent: ${lineIndent - currentFoldIndent}em;`);
@@ -670,6 +678,8 @@
           inKeigakomi = false;
           const innerHtmlList = [];
           let innerSmall = false;
+          let innerChitsuki = false;
+          let innerChitsukiOffset = 0;
           for (const kl of keigakomiLines) {
             const klTrim = kl.replace(/^[\s\u3000]+|[\s\u3000]+$/g, "");
             if (/^［＃ここから[１1]段階小さな文字］$/.test(klTrim)) {
@@ -680,7 +690,25 @@
               innerSmall = false;
               continue;
             }
-            innerHtmlList.push(renderSingleLine(kl, innerSmall, 0, null));
+            const innerChitsukiAgeMatch = klTrim.match(/^［＃ここから地から([０-９0-9]+)字上げ］$/);
+            if (innerChitsukiAgeMatch) {
+              innerChitsuki = true;
+              innerChitsukiOffset = parseInt(toHalfWidthDigits(innerChitsukiAgeMatch[1]), 10) || 0;
+              continue;
+            }
+            if (klTrim === "［＃ここから地付き］") {
+              innerChitsuki = true;
+              innerChitsukiOffset = 0;
+              continue;
+            }
+            if (klTrim === "［＃ここで字上げ終わり］") {
+              innerChitsuki = false;
+              innerChitsukiOffset = 0;
+              continue;
+            }
+            innerHtmlList.push(
+              renderSingleLine(kl, innerSmall, 0, null, innerChitsuki, innerChitsukiOffset)
+            );
           }
           outputHtml.push(`<div class="aozora-keigakomi">${innerHtmlList.join("\n")}</div>`);
           keigakomiLines = [];
@@ -688,6 +716,26 @@
         }
         if (inKeigakomi) {
           keigakomiLines.push(line);
+          continue;
+        }
+
+        // ブロック地上げの開始・終了
+        const blockChitsukiAgeMatch = trimmedControl.match(
+          /^［＃ここから地から([０-９0-9]+)字上げ］$/
+        );
+        if (blockChitsukiAgeMatch) {
+          blockChitsuki = true;
+          blockChitsukiOffset = parseInt(toHalfWidthDigits(blockChitsukiAgeMatch[1]), 10) || 0;
+          continue;
+        }
+        if (trimmedControl === "［＃ここから地付き］") {
+          blockChitsuki = true;
+          blockChitsukiOffset = 0;
+          continue;
+        }
+        if (trimmedControl === "［＃ここで字上げ終わり］") {
+          blockChitsuki = false;
+          blockChitsukiOffset = 0;
           continue;
         }
 
@@ -723,7 +771,16 @@
           continue;
         }
 
-        outputHtml.push(renderSingleLine(line, blockSmall, blockIndent, foldIndent));
+        outputHtml.push(
+          renderSingleLine(
+            line,
+            blockSmall,
+            blockIndent,
+            foldIndent,
+            blockChitsuki,
+            blockChitsukiOffset
+          )
+        );
       }
 
       // 底本情報（空白行も保持し、URLを別タブリンクに変換）
